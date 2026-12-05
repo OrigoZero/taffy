@@ -547,4 +547,79 @@ mod oof_hoisting {
             }
         }
     }
+
+    /// A tree whose containing block `cb` holds `abs`, an absolute box, inside `parent`, a static
+    /// box, laid out once so that `cb` records `abs` among its hoisted children.
+    fn laid_out_with_hoisted_child(display: Display) -> (TaffyTree<()>, NodeId, NodeId, NodeId, NodeId) {
+        let mut tree: TaffyTree<()> = TaffyTree::new();
+        let abs = tree
+            .new_leaf(Style {
+                position: Position::Absolute,
+                size: Size { width: length(30.0), height: length(30.0) },
+                ..Default::default()
+            })
+            .unwrap();
+        let parent = tree.new_with_children(Style { display, ..leaf_style(50.0, 50.0) }, &[abs]).unwrap();
+        let cb = tree
+            .new_with_children(
+                Style { display, position: Position::Relative, ..leaf_style(200.0, 200.0) },
+                &[parent],
+            )
+            .unwrap();
+        let root = tree.new_with_children(Style { display, ..leaf_style(400.0, 400.0) }, &[cb]).unwrap();
+        tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+        assert_eq!(tree.hoisted_children(cb).unwrap(), &[abs], "{display:?}: cb hoists abs");
+        (tree, root, cb, parent, abs)
+    }
+
+    /// A containing block that loses every child, and so is laid out as a leaf, keeps none of the
+    /// boxes it hoisted before: removing them from the tree leaves a layout that runs.
+    #[test]
+    fn a_containing_block_laid_out_as_a_leaf_hoists_nothing() {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let (mut tree, root, cb, parent, abs) = laid_out_with_hoisted_child(display);
+            tree.remove_child(cb, parent).unwrap();
+            tree.remove(abs).unwrap();
+            tree.remove(parent).unwrap();
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert!(tree.hoisted_children(cb).unwrap().is_empty(), "{display:?}");
+            assert_eq!(tree.layout(cb).unwrap().size, Size { width: 200.0, height: 200.0 }, "{display:?}");
+        }
+    }
+
+    /// A containing block that is hidden keeps none of the boxes it hoisted before: removing them
+    /// from the tree leaves a layout that runs.
+    #[test]
+    fn a_hidden_containing_block_hoists_nothing() {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let (mut tree, root, cb, parent, abs) = laid_out_with_hoisted_child(display);
+            let style = tree.style(cb).unwrap().clone();
+            tree.set_style(cb, Style { display: Display::None, ..style }).unwrap();
+            tree.remove_child(parent, abs).unwrap();
+            tree.remove(abs).unwrap();
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert!(tree.hoisted_children(cb).unwrap().is_empty(), "{display:?}");
+            assert_eq!(tree.layout(cb).unwrap().size, Size::ZERO, "{display:?}");
+        }
+    }
+
+    /// A containing block inside a subtree that is hidden keeps none of the boxes it hoisted
+    /// before: removing them from the tree leaves a layout that runs.
+    #[test]
+    fn a_containing_block_in_a_hidden_subtree_hoists_nothing() {
+        for display in [Display::Block, Display::Flex, Display::Grid] {
+            let (mut tree, root, cb, parent, abs) = laid_out_with_hoisted_child(display);
+            tree.remove_child(root, cb).unwrap();
+            let hider = tree.new_with_children(Style { display, ..leaf_style(300.0, 300.0) }, &[cb]).unwrap();
+            tree.add_child(root, hider).unwrap();
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert_eq!(tree.hoisted_children(cb).unwrap(), &[abs], "{display:?}: cb hoists abs inside hider");
+            tree.set_style(hider, Style { display: Display::None, ..leaf_style(300.0, 300.0) }).unwrap();
+            tree.remove_child(parent, abs).unwrap();
+            tree.remove(abs).unwrap();
+            tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+            assert!(tree.hoisted_children(cb).unwrap().is_empty(), "{display:?}");
+            assert_eq!(tree.layout(cb).unwrap().size, Size::ZERO, "{display:?}");
+        }
+    }
 }

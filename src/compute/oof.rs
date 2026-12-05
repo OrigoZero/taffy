@@ -340,13 +340,17 @@ impl OofAxis {
 /// This should be called once per `RunMode::PerformLayout` container layout, after the layout
 /// algorithm (block/flexbox/grid) has run, and *inside* any layout caching wrapper (such as
 /// [`compute_cached_layout`](crate::compute_cached_layout)) so that cache hits do not re-run the
-/// pass. It is a no-op when `output.oof_positioning_area` is `None` (leaf and size-only outputs).
+/// pass. When `output.oof_positioning_area` is `None` (leaf and size-only outputs) it only clears
+/// the node's hoisted child list, since such a node lays out no out-of-flow boxes.
 ///
 /// Which candidates the node claims is determined by the node's style via
 /// [`CoreStyle::is_containing_block`]. `position: fixed` boxes unclaimed by every ancestor are
 /// claimed by the final root positioning pass in [`compute_root_layout`](crate::compute_root_layout).
 pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId, output: &mut LayoutOutput) {
-    let Some(area) = output.oof_positioning_area else { return };
+    let Some(area) = output.oof_positioning_area else {
+        tree.clear_hoisted_children(node_id);
+        return;
+    };
     if output.oof_candidates.is_empty() {
         tree.clear_hoisted_children(node_id);
         return;

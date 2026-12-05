@@ -296,8 +296,11 @@ where
             debug_log!("HIDDEN");
             // `round_layout` reaches out-of-flow boxes only through their containing block's
             // hoisted child list, and a box inside a hidden subtree is in no such list. Write the
-            // final layout here so that it does not keep the layout from an earlier visible pass.
-            self.taffy.nodes[node_id.into()].final_layout = Layout::with_order(0);
+            // final layout here so that it does not keep the layout from an earlier visible pass,
+            // and clear the boxes this node hoisted in that pass: a hidden node hoists none.
+            let node = &mut self.taffy.nodes[node_id.into()];
+            node.final_layout = Layout::with_order(0);
+            node.hoisted_children.clear();
             return compute_hidden_layout(self, node_id);
         }
 
