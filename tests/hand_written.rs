@@ -23,6 +23,8 @@ mod hand_written {
     mod relayout;
     mod root_constraints;
     mod rounding;
+    #[cfg(feature = "flexbox")]
+    mod row_fit_content;
     mod safe_alignment;
     mod scroll_size;
     mod scrollable_overflow;

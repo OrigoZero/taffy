@@ -1416,6 +1416,38 @@ fn item_known_dimension_definiteness(constants: &AlgoConstants, item: &FlexItem)
     Size { width: true, height: true }.with_main(dir, main_is_definite).with_cross(dir, cross_is_definite)
 }
 
+/// The min-content contribution of an item to the width of its row, margins included: the width the
+/// item's style states, or else the least its content can be laid out in, within the item's limits. An
+/// item that does not shrink contributes its flex base size at least.
+///
+/// <https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions>
+fn item_min_content_width(
+    tree: &mut impl LayoutFlexboxContainer,
+    item: &FlexItem,
+    available_space: Size<AvailableSpace>,
+    constants: &AlgoConstants,
+) -> f32 {
+    let content_width = item.size.width.unwrap_or_else(|| {
+        // The automatic minimum size of an item that does not scroll is its min-content width.
+        if item.min_size.width.is_none() && !item.is_scroll_container() {
+            return item.resolved_minimum_main_size;
+        }
+        tree.measure_child_size(
+            item.node,
+            Size::NONE,
+            constants.node_inner_size,
+            Size { width: AvailableSpace::MinContent, height: available_space.height },
+            SizingMode::ContentSize,
+            constants.dir.main_axis(),
+            Line::FALSE,
+        )
+    });
+    let least = if item.flex_shrink == 0.0 { content_width.max(item.flex_basis) } else { content_width };
+    let padding_border_sum = (item.padding + item.border).horizontal_axis_sum();
+    least.maybe_clamp(item.min_size.width, item.max_size.width).max(padding_border_sum)
+        + item.margin.horizontal_axis_sum()
+}
+
 /// Determine the container's main size (if not already known)
 fn determine_container_main_size(
     tree: &mut impl LayoutFlexboxContainer,
@@ -1432,7 +1464,9 @@ fn determine_container_main_size(
                 let main_axis_gap = constants.gap.main(constants.dir);
                 let item_main_length = |child: &FlexItem| {
                     let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
-                    (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
+                    (child
+                        .flex_basis
+                        .maybe_clamp(child.min_size.main(constants.dir), child.max_size.main(constants.dir))
                         + child.margin.main_axis_sum(constants.dir))
                     .max(padding_border_sum)
                 };
@@ -1480,6 +1514,26 @@ fn determine_container_main_size(
                     }
                     let max_content_size = widest_line_length + main_content_box_inset;
                     return f32_max(size, f32_min(max_content_size, main_axis_available_space));
+                }
+
+                // The width of a row is its fit-content size: its max-content size, brought down to the
+                // width there is, and never under its min-content size.
+                //
+                // https://www.w3.org/TR/css-sizing-3/#fit-content-size
+                if constants.is_row {
+                    let available_size = main_axis_available_space + main_content_box_inset;
+                    if lines.len() <= 1 && size <= available_size {
+                        return size;
+                    }
+                    let mut min_content_length: f32 = 0.0;
+                    for line in lines.iter() {
+                        let mut line_length = sum_axis_gaps(main_axis_gap, line.items.len());
+                        for item in line.items.iter() {
+                            line_length += item_min_content_width(tree, item, available_space, constants);
+                        }
+                        min_content_length = min_content_length.max(line_length);
+                    }
+                    return f32_max(available_size, min_content_length + main_content_box_inset);
                 }
 
                 if lines.len() > 1 {
